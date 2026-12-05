@@ -32,11 +32,11 @@ st.sidebar.divider()
 st.sidebar.header("🎯 Instrument & Strategy")
 segment = st.sidebar.radio(
     "Trading Segment",
-    ["Index Options (Nifty / BankNifty / Sensex)", "NSE Equity Stocks (Intraday MIS)"]
+    ["Index Options (Nifty / BankNifty CE & PE)", "NSE Equity Stocks (Intraday MIS)"]
 )
 
-if segment == "Index Options (Nifty / BankNifty / Sensex)":
-    selected_asset = st.sidebar.selectbox("Select Index", ["NIFTY 50", "BANKNIFTY", "SENSEX"])
+if segment == "Index Options (Nifty / BankNifty CE & PE)":
+    selected_asset = st.sidebar.selectbox("Select Index", ["NIFTY 50", "BANKNIFTY"])
 else:
     selected_asset = st.sidebar.selectbox(
         "Select NSE Stock",
@@ -51,7 +51,6 @@ max_daily_loss_pct = st.sidebar.slider("Daily Kill-Switch (%)", 1.0, 10.0, 2.5)
 YF_MAP = {
     "NIFTY 50": "^NSEI",
     "BANKNIFTY": "^NSEBANK",
-    "SENSEX": "^BSESN",
     "RELIANCE": "RELIANCE.NS",
     "TCS": "TCS.NS",
     "HDFCBANK": "HDFCBANK.NS",
@@ -64,7 +63,6 @@ YF_MAP = {
 DHAN_EQ_ID = {
     "NIFTY 50": "IDX_13",
     "BANKNIFTY": "IDX_25",
-    "SENSEX": "IDX_51",
     "RELIANCE": "2885",
     "TCS": "11536",
     "HDFCBANK": "1333",
@@ -74,17 +72,13 @@ DHAN_EQ_ID = {
     "TATAMOTORS": "3456"
 }
 
-INDEX_SPECS = {
-    "NIFTY 50": {"step": 50, "lot": 65, "prefix": "NIFTY"},
-    "BANKNIFTY": {"step": 100, "lot": 30, "prefix": "BANKNIFTY"},
-    "SENSEX": {"step": 100, "lot": 20, "prefix": "SENSEX"}
-}
-
 def get_atm_option_contract(index_name, spot_price, regime):
-    spec = INDEX_SPECS[index_name]
-    atm_strike = int(round(spot_price / spec["step"]) * spec["step"])
+    step = 50 if index_name == "NIFTY 50" else 100
+    lot_size = 75 if index_name == "NIFTY 50" else 30
+    atm_strike = int(round(spot_price / step) * step)
     opt_type = "CE" if regime == "TREND UP" else "PE"
-    return f"{spec['prefix']} {atm_strike} {opt_type}", atm_strike, opt_type, spec["lot"]
+    symbol_prefix = "NIFTY" if index_name == "NIFTY 50" else "BANKNIFTY"
+    return f"{symbol_prefix} {atm_strike} {opt_type}", atm_strike, opt_type, lot_size
 
 def place_dhan_order(mode, client_id, token, instrument_label, action, qty, price):
     if mode == "PAPER TRADING (Safe Simulation)":
@@ -190,7 +184,7 @@ def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct
             if position == 0 and conf >= conf_thresh and regime in ["TREND UP", "TREND DOWN"]:
                 if is_options:
                     contract, strike, opt_type, lot_size = get_atm_option_contract(asset_name, spot, regime)
-                    est_prem = round(spot * 0.0065, 2)
+                    est_prem = round(spot * 0.0065, 2)  # Approx ATM intraday option premium
                     lots = max(1, int((balance * half_kelly) // (est_prem * lot_size)))
                     lot_qty = lots * lot_size
                     if balance >= est_prem * lot_qty:
@@ -216,10 +210,11 @@ def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct
             if is_options:
                 delta_move = (spot - entry_spot) * 0.52 if position > 0 else (entry_spot - spot) * 0.52
                 curr_prem = max(5.0, entry_opt_prem + delta_move)
+                # 30% Option Premium Stop-Loss Protection
                 if curr_prem <= entry_opt_prem * 0.70:
                     should_exit = True
                 if should_exit:
                     pnl = (curr_prem - entry_opt_prem) * lot_qty
                     balance += pnl
                     msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, active_contract, "SELL (EXIT)", lot_qty, curr_prem)
-                    
+                        
