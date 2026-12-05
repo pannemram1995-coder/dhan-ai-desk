@@ -11,7 +11,7 @@ import warnings
 
 warnings.filterwarnings("ignore")
 
-st.set_page_config(page_title="DhanHQ Gaussian HMM Desk", layout="wide")
+st.set_page_config(page_title="DhanHQ AI Options & Equity Desk", layout="wide")
 st.markdown("""
 <style>
 .main { background-color: #0b0e11; color: #e6edf3; }
@@ -19,6 +19,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# --- SIDEBAR: DHANHQ CREDENTIALS & CONTROLS ---
 st.sidebar.header("⚡ DhanHQ API Connection")
 execution_mode = st.sidebar.radio(
     "Execution Mode",
@@ -28,57 +29,83 @@ dhan_client_id = st.sidebar.text_input("Dhan Client ID", type="password")
 dhan_access_token = st.sidebar.text_input("Dhan Access Token", type="password")
 
 st.sidebar.divider()
-st.sidebar.header("🧠 Strategy & Risk Controls")
-nse_symbol = st.sidebar.selectbox(
-    "NSE Equity Stock (Intraday MIS)",
-    ["RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY", "SBIN", "TATAMOTORS"]
+st.sidebar.header("🎯 Instrument & Strategy")
+segment = st.sidebar.radio(
+    "Trading Segment",
+    ["Index Options (Nifty / BankNifty / Sensex)", "NSE Equity Stocks (Intraday MIS)"]
 )
+
+if segment == "Index Options (Nifty / BankNifty / Sensex)":
+    selected_asset = st.sidebar.selectbox("Select Index", ["NIFTY 50", "BANKNIFTY", "SENSEX"])
+else:
+    selected_asset = st.sidebar.selectbox(
+        "Select NSE Stock",
+        ["RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY", "SBIN", "TATAMOTORS"]
+    )
+
 initial_capital = st.sidebar.number_input("Allocated Capital (₹)", value=50000, step=5000)
 confidence_threshold = st.sidebar.slider("HMM Posterior Gate (%)", 60, 95, 80)
-max_daily_loss_pct = st.sidebar.slider("Daily Kill-Switch (%)", 1.0, 10.0, 2.0)
+max_daily_loss_pct = st.sidebar.slider("Daily Kill-Switch (%)", 1.0, 10.0, 2.5)
 
-@st.cache_data(ttl=86400)
-def get_dhan_security_map():
-    url = "https://dhan.co"
-    try:
-        df_scrip = pd.read_csv(url, usecols=['SEM_EXM_EXCH_ID', 'SEM_SMST_SECURITY_ID', 'SEM_TRADING_SYMBOL', 'SEM_INSTRUMENT_NAME'])
-        nse_eq = df_scrip[(df_scrip['SEM_EXM_EXCH_ID'] == 'NSE') & (df_scrip['SEM_INSTRUMENT_NAME'] == 'EQUITY')]
-        return dict(zip(nse_eq['SEM_TRADING_SYMBOL'], nse_eq['SEM_SMST_SECURITY_ID'].astype(str)))
-    except Exception:
-        return {
-            "RELIANCE": "2885",
-            "TCS": "11536",
-            "HDFCBANK": "1333",
-            "ICICIBANK": "4963",
-            "INFY": "1594",
-            "SBIN": "3045",
-            "TATAMOTORS": "3456"
-        }
+# --- TICKER & DHAN MAPPING ---
+YF_MAP = {
+    "NIFTY 50": "^NSEI",
+    "BANKNIFTY": "^NSEBANK",
+    "SENSEX": "^BSESN",
+    "RELIANCE": "RELIANCE.NS",
+    "TCS": "TCS.NS",
+    "HDFCBANK": "HDFCBANK.NS",
+    "ICICIBANK": "ICICIBANK.NS",
+    "INFY": "INFY.NS",
+    "SBIN": "SBIN.NS",
+    "TATAMOTORS": "TATAMOTORS.NS"
+}
 
-security_map = get_dhan_security_map()
-selected_sec_id = security_map.get(nse_symbol, "UNKNOWN")
-st.sidebar.info(f"Mapped Dhan Security ID: **{selected_sec_id}**")
+DHAN_EQ_ID = {
+    "NIFTY 50": "IDX_13",
+    "BANKNIFTY": "IDX_25",
+    "SENSEX": "IDX_51",
+    "RELIANCE": "2885",
+    "TCS": "11536",
+    "HDFCBANK": "1333",
+    "ICICIBANK": "4963",
+    "INFY": "1594",
+    "SBIN": "3045",
+    "TATAMOTORS": "3456"
+}
 
-def place_dhan_order(mode, client_id, token, sec_id, action, qty, price):
+INDEX_SPECS = {
+    "NIFTY 50": {"step": 50, "lot": 65, "prefix": "NIFTY"},
+    "BANKNIFTY": {"step": 100, "lot": 30, "prefix": "BANKNIFTY"},
+    "SENSEX": {"step": 100, "lot": 20, "prefix": "SENSEX"}
+}
+
+def get_atm_option_contract(index_name, spot_price, regime):
+    spec = INDEX_SPECS[index_name]
+    atm_strike = int(round(spot_price / spec["step"]) * spec["step"])
+    opt_type = "CE" if regime == "TREND UP" else "PE"
+    return f"{spec['prefix']} {atm_strike} {opt_type}", atm_strike, opt_type, spec["lot"]
+
+def place_dhan_order(mode, client_id, token, instrument_label, action, qty, price):
     if mode == "PAPER TRADING (Safe Simulation)":
-        return f"PAPER OK | {action} {qty} (ID: {sec_id}) @ ₹{price:.2f}"
+        return f"PAPER OK | {action} {qty} [{instrument_label}] @ ₹{price:.2f}"
     if not client_id or not token:
         return "BLOCKED | Enter Dhan Client ID & Token"
     try:
         dhan = dhanhq(client_id, token)
-        return f"ARMED (LOCKED) | Ready to fire {action} {qty} on ID {sec_id}"
+        return f"ARMED (LOCKED) | Ready: {action} {qty} [{instrument_label}]"
     except Exception as e:
         return f"DHAN API ERROR | {str(e)}"
 
+# --- GAUSSIAN HMM ENGINE ---
 @st.cache_data(ttl=60)
-def run_hmm_analysis(ticker):
-    yf_ticker = f"{ticker}.NS"
+def run_hmm_analysis(asset_name):
+    yf_ticker = YF_MAP[asset_name]
     df = yf.download(yf_ticker, period="15d", interval="5m", progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df.dropna(inplace=True)
 
-    # Scale features by 100 and add tiny jitter to prevent singular covariance matrices
     rng = np.random.default_rng(42)
     df['Log_Return'] = np.log(df['Close'] / df['Close'].shift(1)) * 100
     df['Volatility'] = ((df['High'] - df['Low']) / df['Close']) * 100
@@ -114,13 +141,17 @@ def run_hmm_analysis(ticker):
     df['Confidence'] = [round(np.max(p) * 100, 1) for p in posterior_probs]
     return df
 
-def simulate_dhan_desk(df, capital, conf_thresh, max_loss_pct, sec_id):
+# --- SIMULATION ENGINE (SUPPORTS BOTH OPTIONS & EQUITY) ---
+def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct):
     balance = capital
     trades = []
     position = 0
-    entry_price = 0
+    entry_spot = 0
+    entry_opt_prem = 0
+    active_contract = ""
+    lot_qty = 0
 
-    win_prob, wl_ratio = 0.57, 1.5
+    win_prob, wl_ratio = 0.56, 1.6
     half_kelly = max(0.05, min(0.20, (win_prob - ((1 - win_prob) / wl_ratio)) / 2))
     ist = pytz.timezone('Asia/Kolkata')
 
@@ -129,79 +160,65 @@ def simulate_dhan_desk(df, capital, conf_thresh, max_loss_pct, sec_id):
         ts = row.name
         ts_ist = ts.tz_localize('UTC').tz_convert(ist) if ts.tzinfo is None else ts.tz_convert(ist)
 
-        price = row['Close']
+        spot = row['Close']
         regime = row['Regime']
         conf = row['Confidence']
 
         if ((capital - balance) / capital) * 100 >= max_loss_pct:
             break
 
+        # 3:15 PM IST Auto Square-Off
         if ts_ist.time() >= time(15, 15) and position != 0:
-            action = "SELL" if position > 0 else "BUY"
-            pnl = (price - entry_price) * position if position > 0 else (entry_price - price) * abs(position)
-            balance += pnl
-            msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, sec_id, action, abs(position), price)
-            trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Regime": "3:15 SQUARE-OFF", "Conf%": conf, "Action": action, "Price": round(price, 2), "Qty": abs(position), "PnL": round(pnl, 2), "Dhan Status": msg})
+            if is_options:
+                delta_move = (spot - entry_spot) * 0.52 if position > 0 else (entry_spot - spot) * 0.52
+                exit_prem = max(5.0, entry_opt_prem + delta_move)
+                pnl = (exit_prem - entry_opt_prem) * lot_qty
+                balance += pnl
+                msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, active_contract, "SELL (EXIT)", lot_qty, exit_prem)
+                trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Contract": active_contract, "Regime": "3:15 SQUARE-OFF", "Conf%": conf, "Action": "EXIT OPT", "Price": round(exit_prem, 2), "Qty": lot_qty, "PnL": round(pnl, 2), "Dhan Status": msg})
+            else:
+                action = "SELL" if position > 0 else "BUY"
+                pnl = (spot - entry_spot) * position if position > 0 else (entry_spot - spot) * abs(position)
+                balance += pnl
+                msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, asset_name, action, abs(position), spot)
+                trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Contract": asset_name, "Regime": "3:15 SQUARE-OFF", "Conf%": conf, "Action": action, "Price": round(spot, 2), "Qty": abs(position), "PnL": round(pnl, 2), "Dhan Status": msg})
             position = 0
             continue
 
+        # Entry Window: 9:20 AM to 3:05 PM IST
         if time(9, 20) <= ts_ist.time() <= time(15, 5):
-            if position == 0 and conf >= conf_thresh:
-                qty = int((balance * half_kelly) // price)
-                if qty > 0 and regime in ["TREND UP", "TREND DOWN"]:
-                    action = "BUY" if regime == "TREND UP" else "SELL"
-                    position = qty if action == "BUY" else -qty
-                    entry_price = price
-                    msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, sec_id, action, qty, price)
-                    trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Regime": regime, "Conf%": conf, "Action": action, "Price": round(price, 2), "Qty": qty, "PnL": 0.0, "Dhan Status": msg})
+            if position == 0 and conf >= conf_thresh and regime in ["TREND UP", "TREND DOWN"]:
+                if is_options:
+                    contract, strike, opt_type, lot_size = get_atm_option_contract(asset_name, spot, regime)
+                    est_prem = round(spot * 0.0065, 2)
+                    lots = max(1, int((balance * half_kelly) // (est_prem * lot_size)))
+                    lot_qty = lots * lot_size
+                    if balance >= est_prem * lot_qty:
+                        position = 1 if opt_type == "CE" else -1
+                        entry_spot = spot
+                        entry_opt_prem = est_prem
+                        active_contract = contract
+                        msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, contract, "BUY", lot_qty, est_prem)
+                        trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Contract": contract, "Regime": regime, "Conf%": conf, "Action": f"BUY {opt_type}", "Price": est_prem, "Qty": lot_qty, "PnL": 0.0, "Dhan Status": msg})
+                else:
+                    qty = int((balance * half_kelly) // spot)
+                    if qty > 0:
+                        action = "BUY" if regime == "TREND UP" else "SELL"
+                        position = qty if action == "BUY" else -qty
+                        entry_spot = spot
+                        active_contract = asset_name
+                        msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, asset_name, action, qty, spot)
+                        trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Contract": asset_name, "Regime": regime, "Conf%": conf, "Action": action, "Price": round(spot, 2), "Qty": qty, "PnL": 0.0, "Dhan Status": msg})
 
-        if position > 0 and regime in ["TREND DOWN", "CHOP"]:
-            pnl = (price - entry_price) * position
-            balance += pnl
-            msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, sec_id, "SELL", position, price)
-            trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Regime": regime, "Conf%": conf, "Action": "EXIT LONG", "Price": round(price, 2), "Qty": position, "PnL": round(pnl, 2), "Dhan Status": msg})
-            position = 0
-
-        elif position < 0 and regime in ["TREND UP", "CHOP"]:
-            pnl = (entry_price - price) * abs(position)
-            balance += pnl
-            msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, sec_id, "BUY", abs(position), price)
-            trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Regime": regime, "Conf%": conf, "Action": "EXIT SHORT", "Price": round(price, 2), "Qty": abs(position), "PnL": round(pnl, 2), "Dhan Status": msg})
-            position = 0
-
-    return balance, pd.DataFrame(trades), half_kelly
-
-st.title(f"⚡ DHANHQ AI REGIME DESK — {nse_symbol}")
-st.caption(f"Security ID: {selected_sec_id} | Mode: {execution_mode} | Auto Square-Off: 15:15 IST")
-
-try:
-    df = run_hmm_analysis(nse_symbol)
-    final_bal, trade_log, kelly_frac = simulate_dhan_desk(df, initial_capital, confidence_threshold, max_daily_loss_pct, selected_sec_id)
-
-    curr_regime = df['Regime'].iloc[-1]
-    curr_conf = df['Confidence'].iloc[-1]
-    net_pnl = final_bal - initial_capital
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Desk Balance", f"₹{final_bal:,.2f}", f"₹{net_pnl:,.2f}")
-    c2.metric("Current HMM State", curr_regime, f"{curr_conf}% Confidence")
-    c3.metric("Half-Kelly Stake", f"{kelly_frac*100:.1f}%", "Intraday MIS")
-    c4.metric("Signal Gate", "OPEN" if curr_conf >= confidence_threshold else "FILTERED")
-
-    color_map = {"TREND UP": "#00ff88", "TREND DOWN": "#ff4444", "CHOP": "#888888", "SQUEEZE": "#ffbb00"}
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=df.index, y=df['Close'], mode='lines', name='Price', line=dict(color='#4da6ff', width=1.5)))
-    for reg, col in color_map.items():
-        sub = df[df['Regime'] == reg]
-        fig.add_trace(go.Scatter(x=sub.index, y=sub['Close'], mode='markers', name=reg, marker=dict(color=col, size=6)))
-    fig.update_layout(template="plotly_dark", title=f"{nse_symbol} (Dhan ID: {selected_sec_id}) — Regime Map", height=420)
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.subheader("📡 DhanHQ Order & Simulation Log")
-    if not trade_log.empty:
-        st.dataframe(trade_log.tail(15), use_container_width=True)
-    else:
-        st.info("Waiting for signals above the confidence threshold.")
-
-except Exception as e:
-    st.error(f"Dashboard Error: {e}")
+        # Exit Logic on Regime Flip or Chop
+        if position != 0:
+            should_exit = (position > 0 and regime in ["TREND DOWN", "CHOP"]) or (position < 0 and regime in ["TREND UP", "CHOP"])
+            if is_options:
+                delta_move = (spot - entry_spot) * 0.52 if position > 0 else (entry_spot - spot) * 0.52
+                curr_prem = max(5.0, entry_opt_prem + delta_move)
+                if curr_prem <= entry_opt_prem * 0.70:
+                    should_exit = True
+                if should_exit:
+                    pnl = (curr_prem - entry_opt_prem) * lot_qty
+                    balance += pnl
+                    msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, active_contract, "SELL (EXIT)", lot_qty, curr_prem)
