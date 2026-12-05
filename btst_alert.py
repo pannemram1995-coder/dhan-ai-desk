@@ -5,7 +5,7 @@ import requests
 from hmmlearn.hmm import GaussianHMM
 
 BOT_TOKEN = "9138038325:AAHMbyd3IDXz-B1eTMU5olVIGwhs926yGto"
-CHAT_ID = "ID: 722809559"
+CHAT_ID = "ID: "722809559"
 
 INDEX_MAP = {
     "NIFTY 50": ("^NSEI", 50, 65, "NIFTY"),
