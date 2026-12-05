@@ -221,3 +221,4 @@ def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct
                     pnl = (curr_prem - entry_opt_prem) * lot_qty
                     balance += pnl
                     msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, active_contract, "SELL (EXIT)", lot_qty, curr_prem)
+                    
