@@ -24,29 +24,23 @@ def analyze_index(name, ticker, step, lot, prefix):
     df['Vol'] = ((df['High'] - df['Low']) / df['Close']) * 100
     df.replace([np.inf, -np.inf], np.nan, inplace=True)
     df.dropna(inplace=True)
-
     X = df[['Ret', 'Vol']].values + np.random.default_rng(42).normal(0, 1e-5, size=(len(df), 2))
     model = GaussianHMM(n_components=4, covariance_type="diag", min_covar=1e-3, n_iter=100, random_state=42).fit(X)
     states, probs = model.predict(X), model.predict_proba(X)
-
     stats = [(s, df['Ret'][states == s].mean() if np.any(states == s) else 0, df['Vol'][states == s].mean() if np.any(states == s) else 0) for s in range(4)]
     sq = sorted(stats, key=lambda x: x[2])[0][0]
     rem = sorted([x for x in stats if x[0] != sq], key=lambda x: x[1])
     lmap = {rem[2][0]: "TREND UP", rem[0][0]: "TREND DOWN", rem[1][0]: "CHOP", sq: "SQUEEZE"}
-
-    reg = lmap[states[-1]]
-    conf = round(np.max(probs[-1]) * 100, 1)
-    spot = round(df['Close'].iloc[-1], 2)
+    reg, conf, spot = lmap[states[-1]], round(np.max(probs[-1]) * 100, 1), round(df['Close'].iloc[-1], 2)
     strike = int(round(spot / step) * step)
-
     if conf >= 85.0 and reg in ["TREND UP", "TREND DOWN"]:
         opt = "CE" if reg == "TREND UP" else "PE"
-        return f"✅ *{name}* ({spot})\n   State: *{reg}* ({conf}%)\n   Signal: *BUY {prefix} {strike} {opt}* (1 Lot = {lot} Qty)"
-    return f"⏳ *{name}* ({spot})\n   State: {reg} ({conf}%)\n   Signal: DO NOT CARRY OVERNIGHT"
+        return f"✅ {name} ({spot}) -> {reg} ({conf}%) | BUY {prefix} {strike} {opt} (1 Lot={lot})"
+    return f"⏳ {name} ({spot}) -> {reg} ({conf}%) | NO OVERNIGHT CARRY"
 
-lines = ["🌙 *DHANHQ ₹30K OVERNIGHT BTST ALERT (3:10 PM IST)*\n"]
+lines = ["🌙 DHANHQ ₹30K OVERNIGHT BTST ALERT (3:10 PM IST)"]
 for idx_name, (tkr, stp, lt, pfx) in INDEX_MAP.items():
     lines.append(analyze_index(idx_name, tkr, stp, lt, pfx))
 
-msg_text = "\n\n".join(lines)
-requests.post(f"https://telegram.org{BOT_TOKEN}/sendMessage", data={"chat_id": CHAT_ID, "text": msg_text, "parse_mode": "Markdown"})
+resp = requests.post(f"https://telegram.org{BOT_TOKEN}/sendMessage", data={"chat_id": CHAT_ID, "text": "\n\n".join(lines)})
+print("Telegram Status:", resp.status_code, resp.text)
