@@ -73,17 +73,20 @@ def place_dhan_order(mode, client_id, token, sec_id, action, qty, price):
 @st.cache_data(ttl=60)
 def run_hmm_analysis(ticker):
     yf_ticker = f"{ticker}.NS"
-    df = yf.download(yf_ticker, period="10d", interval="5m", progress=False)
+    df = yf.download(yf_ticker, period="15d", interval="5m", progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df.dropna(inplace=True)
 
-    df['Log_Return'] = np.log(df['Close'] / df['Close'].shift(1))
-    df['Volatility'] = (df['High'] - df['Low']) / df['Close']
+    # Scale features by 100 and add tiny jitter to prevent singular covariance matrices
+    rng = np.random.default_rng(42)
+    df['Log_Return'] = np.log(df['Close'] / df['Close'].shift(1)) * 100
+    df['Volatility'] = ((df['High'] - df['Low']) / df['Close']) * 100
+    df.replace([np.inf, -np.inf], np.nan, inplace=True)
     df.dropna(inplace=True)
 
-    X = df[['Log_Return', 'Volatility']].values
-    model = GaussianHMM(n_components=4, covariance_type="full", n_iter=200, random_state=42)
+    X = df[['Log_Return', 'Volatility']].values + rng.normal(0, 1e-5, size=(len(df), 2))
+    model = GaussianHMM(n_components=4, covariance_type="diag", min_covar=1e-3, n_iter=200, random_state=42)
     model.fit(X)
 
     hidden_states = model.predict(X)
