@@ -97,13 +97,11 @@ def place_dhan_order(mode, client_id, token, instrument_label, action, qty, pric
     except Exception as e:
         return f"DHAN API ERROR | {str(e)}"
 
-# --- FAST GAUSSIAN HMM ENGINE ---
-@st.cache_data(ttl=60, show_spinner=False)
+# --- GAUSSIAN HMM ENGINE ---
+@st.cache_data(ttl=60)
 def run_hmm_analysis(asset_name):
     yf_ticker = YF_MAP[asset_name]
-    df = yf.download(yf_ticker, period="10d", interval="5m", progress=False)
-    if df.empty:
-        return pd.DataFrame()
+    df = yf.download(yf_ticker, period="15d", interval="5m", progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df.dropna(inplace=True)
@@ -115,7 +113,7 @@ def run_hmm_analysis(asset_name):
     df.dropna(inplace=True)
 
     X = df[['Log_Return', 'Volatility']].values + rng.normal(0, 1e-5, size=(len(df), 2))
-    model = GaussianHMM(n_components=4, covariance_type="diag", min_covar=1e-3, n_iter=100, random_state=42)
+    model = GaussianHMM(n_components=4, covariance_type="diag", min_covar=1e-3, n_iter=200, random_state=42)
     model.fit(X)
 
     hidden_states = model.predict(X)
@@ -143,7 +141,7 @@ def run_hmm_analysis(asset_name):
     df['Confidence'] = [round(np.max(p) * 100, 1) for p in posterior_probs]
     return df
 
-# --- SIMULATION ENGINE ---
+# --- SIMULATION ENGINE (SUPPORTS BOTH OPTIONS & EQUITY) ---
 def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct):
     balance = capital
     trades = []
@@ -169,6 +167,7 @@ def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct
         if ((capital - balance) / capital) * 100 >= max_loss_pct:
             break
 
+        # 3:15 PM IST Auto Square-Off
         if ts_ist.time() >= time(15, 15) and position != 0:
             if is_options:
                 delta_move = (spot - entry_spot) * 0.52 if position > 0 else (entry_spot - spot) * 0.52
@@ -186,6 +185,7 @@ def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct
             position = 0
             continue
 
+        # Entry Window: 9:20 AM to 3:05 PM IST
         if time(9, 20) <= ts_ist.time() <= time(15, 5):
             if position == 0 and conf >= conf_thresh and regime in ["TREND UP", "TREND DOWN"]:
                 if is_options:
@@ -210,6 +210,7 @@ def simulate_desk(df, asset_name, is_options, capital, conf_thresh, max_loss_pct
                         msg = place_dhan_order(execution_mode, dhan_client_id, dhan_access_token, asset_name, action, qty, spot)
                         trades.append({"Time (IST)": ts_ist.strftime("%Y-%m-%d %H:%M"), "Contract": asset_name, "Regime": regime, "Conf%": conf, "Action": action, "Price": round(spot, 2), "Qty": qty, "PnL": 0.0, "Dhan Status": msg})
 
+        # Exit Logic on Regime Flip or Chop
         if position != 0:
             should_exit = (position > 0 and regime in ["TREND DOWN", "CHOP"]) or (position < 0 and regime in ["TREND UP", "CHOP"])
             if is_options:
