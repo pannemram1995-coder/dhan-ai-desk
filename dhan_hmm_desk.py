@@ -5,22 +5,20 @@ import numpy as np
 import plotly.graph_objects as go
 from hmmlearn.hmm import GaussianHMM
 from dhanhq import dhanhq
-from datetime import datetime, time
+from datetime import time
 import pytz
 import warnings
 
 warnings.filterwarnings("ignore")
 
-# --- PAGE CONFIG ---
 st.set_page_config(page_title="DhanHQ Gaussian HMM Desk", layout="wide")
 st.markdown("""
-    <style>
-    .main { background-color: #0b0e11; color: #e6edf3; }
-    .stMetric { background-color: #161b22; padding: 15px; border-radius: 8px; border: 1px solid #30363d; }
-    </style>
+<style>
+.main { background-color: #0b0e11; color: #e6edf3; }
+.stMetric { background-color: #161b22; padding: 15px; border-radius: 8px; border: 1px solid #30363d; }
+</style>
 """, unsafe_allow_html=True)
 
-# --- SIDEBAR: DHANHQ CREDENTIALS & CONTROLS ---
 st.sidebar.header("⚡ DhanHQ API Connection")
 execution_mode = st.sidebar.radio(
     "Execution Mode",
@@ -39,16 +37,12 @@ initial_capital = st.sidebar.number_input("Allocated Capital (₹)", value=50000
 confidence_threshold = st.sidebar.slider("HMM Posterior Gate (%)", 60, 95, 80)
 max_daily_loss_pct = st.sidebar.slider("Daily Kill-Switch (%)", 1.0, 10.0, 2.0)
 
-# --- FETCH DHAN OFFICIAL SCRIP MASTER FOR SECURITY IDs ---
 @st.cache_data(ttl=86400)
 def get_dhan_security_map():
     url = "https://dhan.co"
     try:
-        df_scrip = pd.read_csv(url, usecols=['SEM_EXM_EXCH_ID', 'SEM_SEGMENT', 'SEM_SMST_SECURITY_ID', 'SEM_TRADING_SYMBOL', 'SEM_INSTRUMENT_NAME'])
-        nse_eq = df_scrip[
-            (df_scrip['SEM_EXM_EXCH_ID'] == 'NSE') & 
-            (df_scrip['SEM_INSTRUMENT_NAME'] == 'EQUITY')
-        ]
+        df_scrip = pd.read_csv(url, usecols=['SEM_EXM_EXCH_ID', 'SEM_SMST_SECURITY_ID', 'SEM_TRADING_SYMBOL', 'SEM_INSTRUMENT_NAME'])
+        nse_eq = df_scrip[(df_scrip['SEM_EXM_EXCH_ID'] == 'NSE') & (df_scrip['SEM_INSTRUMENT_NAME'] == 'EQUITY')]
         return dict(zip(nse_eq['SEM_TRADING_SYMBOL'], nse_eq['SEM_SMST_SECURITY_ID'].astype(str)))
     except Exception:
         return {
@@ -65,36 +59,17 @@ security_map = get_dhan_security_map()
 selected_sec_id = security_map.get(nse_symbol, "UNKNOWN")
 st.sidebar.info(f"Mapped Dhan Security ID: **{selected_sec_id}**")
 
-# --- DHAN ORDER EXECUTION FUNCTION ---
 def place_dhan_order(mode, client_id, token, sec_id, action, qty, price):
     if mode == "PAPER TRADING (Safe Simulation)":
         return f"PAPER OK | {action} {qty} (ID: {sec_id}) @ ₹{price:.2f}"
-
     if not client_id or not token:
         return "BLOCKED | Enter Dhan Client ID & Token"
-
     try:
         dhan = dhanhq(client_id, token)
-        tx_type = dhan.BUY if action == "BUY" else dhan.SELL
-        
-        # SAFETY LOCK: Uncomment the block below ONLY after testing in Paper Mode
-        """
-        response = dhan.place_order(
-            security_id=str(sec_id),
-            exchange_segment=dhan.NSE,
-            transaction_type=tx_type,
-            quantity=int(qty),
-            order_type=dhan.MARKET,
-            product_type=dhan.INTRA,
-            price=0
-        )
-        return f"LIVE DHAN ORDER | Status: {response.get('status')} | ID: {response.get('data', {}).get('orderId')}"
-        """
         return f"ARMED (LOCKED) | Ready to fire {action} {qty} on ID {sec_id}"
     except Exception as e:
         return f"DHAN API ERROR | {str(e)}"
 
-# --- TRAIN 4-STATE GAUSSIAN HMM ---
 @st.cache_data(ttl=60)
 def run_hmm_analysis(ticker):
     yf_ticker = f"{ticker}.NS"
@@ -136,7 +111,6 @@ def run_hmm_analysis(ticker):
     df['Confidence'] = [round(np.max(p) * 100, 1) for p in posterior_probs]
     return df
 
-# --- SIMULATION & INTRADAY SQUARE-OFF ENGINE ---
 def simulate_dhan_desk(df, capital, conf_thresh, max_loss_pct, sec_id):
     balance = capital
     trades = []
@@ -145,16 +119,12 @@ def simulate_dhan_desk(df, capital, conf_thresh, max_loss_pct, sec_id):
 
     win_prob, wl_ratio = 0.57, 1.5
     half_kelly = max(0.05, min(0.20, (win_prob - ((1 - win_prob) / wl_ratio)) / 2))
-
     ist = pytz.timezone('Asia/Kolkata')
 
     for i in range(1, len(df)):
         row = df.iloc[i]
         ts = row.name
-        if ts.tzinfo is None:
-            ts_ist = ts.tz_localize('UTC').tz_convert(ist)
-        else:
-            ts_ist = ts.tz_convert(ist)
+        ts_ist = ts.tz_localize('UTC').tz_convert(ist) if ts.tzinfo is None else ts.tz_convert(ist)
 
         price = row['Close']
         regime = row['Regime']
@@ -198,7 +168,6 @@ def simulate_dhan_desk(df, capital, conf_thresh, max_loss_pct, sec_id):
 
     return balance, pd.DataFrame(trades), half_kelly
 
-# --- RENDER DASHBOARD ---
 st.title(f"⚡ DHANHQ AI REGIME DESK — {nse_symbol}")
 st.caption(f"Security ID: {selected_sec_id} | Mode: {execution_mode} | Auto Square-Off: 15:15 IST")
 
@@ -229,3 +198,7 @@ try:
     if not trade_log.empty:
         st.dataframe(trade_log.tail(15), use_container_width=True)
     else:
+        st.info("Waiting for signals above the confidence threshold.")
+
+except Exception as e:
+    st.error(f"Dashboard Error: {e}")
