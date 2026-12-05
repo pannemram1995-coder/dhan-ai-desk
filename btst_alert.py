@@ -5,11 +5,11 @@ import requests
 from hmmlearn.hmm import GaussianHMM
 
 BOT_TOKEN = "9138038325:AAHMbyd3IDXz-B1eTMU5olVIGwhs926yGto"
-CHAT_ID = "5008731799"
+CHAT_ID = "ID: 722809559"
 
 INDEX_MAP = {
     "NIFTY 50": ("^NSEI", 50, 65, "NIFTY"),
-    "BANKNIFTY": ("^NSEBANK", 100, 30, "BANKNIFTY"),
+    "BANKNIFTY": ("lines = [\"🌙 DHANHQ ₹30K OVERNIGHT BTST ALERT (3:10 PM IST)\"]^NSEBANK", 100, 30, "BANKNIFTY"),
     "SENSEX": ("^BSESN", 100, 20, "SENSEX")
 }
 
