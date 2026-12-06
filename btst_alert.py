@@ -5,7 +5,7 @@ import requests
 from hmmlearn.hmm import GaussianHMM
 
 TOKEN = "9138038325:AAHMbyd3IDXz-B1eTMU5olVIGwhs926yGto"
-CHAT = "722809559"
+CHAT = "5008731799"
 
 ITEMS = [
     ("NIFTY 50", "^NSEI", 50, 65, "NIFTY"),
