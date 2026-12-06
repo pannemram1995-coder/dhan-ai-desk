@@ -43,4 +43,5 @@ for name, tkr, step, lot, pfx in ITEMS:
     except Exception as e:
         out.append(f"⚠️ {name}: {e}")
 
-requests.post(f"https://telegram.org{TOKEN}/sendMessage", data={"chat_id": CHAT, "text": "\n\n".join(out)}, timeout=20)
+tg_url = "https://api." + "telegram.org/bot" + TOKEN + "/sendMessage"
+requests.post(tg_url, data={"chat_id": CHAT, "text": "\n\n".join(out)}, timeout=20)
