@@ -1,47 +1,110 @@
-import yfinance as yf
-import pandas as pd
-import numpy as np
+import os
 import requests
-from hmmlearn.hmm import GaussianHMM
+import pandas as pd
+from dhanhq import dhanhq
 
-TOKEN = "9138038325:AAHMbyd3IDXz-B1eTMU5olVIGwhs926yGto"
-CHAT = "5008731799"
+# GitHub Secrets నుంచి వివరాలు తీసుకుంటుంది
+CLIENT_ID = os.environ.get("DHAN_CLIENT_ID")
+ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
+TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
+TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
-ITEMS = [
-    ("NIFTY 50", "^NSEI", 50, 65, "NIFTY"),
-    ("BANKNIFTY", "^NSEBANK", 100, 30, "BANKNIFTY"),
-    ("SENSEX", "^BSESN", 100, 20, "SENSEX")
-]
+dhan = dhanhq(CLIENT_ID, ACCESS_TOKEN)
 
-out = ["🌙 DHANHQ 30K OVERNIGHT BTST ALERT (3:10 PM IST)"]
+def send_tg(msg):
+    url = f"https://telegram.org{TG_TOKEN}/sendMessage"
+    requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg, "parse_mode": "Markdown"})
 
-for name, tkr, step, lot, pfx in ITEMS:
+def get_mcx_active_futures():
+    """Dhan Master CSV నుంచి ప్రస్తుత నెల MCX Commodities Security IDs తెచ్చుకుంటుంది"""
     try:
-        df = yf.download(tkr, period="15d", interval="5m", progress=False, multi_level_index=False)
-        if df is None or df.empty:
-            out.append(f"⚠️ {name}: Market closed / No data")
-            continue
-        df["Ret"] = np.log(df["Close"] / df["Close"].shift(1)) * 100
-        df["Vol"] = ((df["High"] - df["Low"]) / df["Close"]) * 100
-        df = df.replace([np.inf, -np.inf], np.nan).dropna()
-        X = df[["Ret", "Vol"]].values + np.random.default_rng(42).normal(0, 1e-5, size=(len(df), 2))
-        m = GaussianHMM(n_components=4, covariance_type="diag", min_covar=1e-3, n_iter=100, random_state=42).fit(X)
-        st, pr = m.predict(X), m.predict_proba(X)
-        stats = [(k, df["Ret"][st == k].mean() if np.any(st == k) else 0, df["Vol"][st == k].mean() if np.any(st == k) else 0) for k in range(4)]
-        sq = sorted(stats, key=lambda x: x[2])[0][0]
-        rem = sorted([x for x in stats if x[0] != sq], key=lambda x: x[1])
-        lmap = {rem[2][0]: "TREND UP", rem[0][0]: "TREND DOWN", rem[1][0]: "CHOP", sq: "SQUEEZE"}
-        reg = lmap[st[-1]]
-        conf = round(float(np.max(pr[-1])) * 100, 1)
-        spot = round(float(df["Close"].iloc[-1]), 2)
-        strike = int(round(spot / step) * step)
-        if conf >= 85.0 and reg in ["TREND UP", "TREND DOWN"]:
-            opt = "CE" if reg == "TREND UP" else "PE"
-            out.append(f"✅ {name} ({spot}) -> {reg} ({conf}%) | BUY {pfx} {strike} {opt} (1 Lot={lot})")
-        else:
-            out.append(f"⏳ {name} ({spot}) -> {reg} ({conf}%) | DO NOT CARRY")
-    except Exception as e:
-        out.append(f"⚠️ {name}: {e}")
+        url = "https://dhan.co"
+        df = pd.read_csv(url, usecols=['SEM_EXM_EXCH_ID', 'SEM_INSTRUMENT_NAME', 'SEM_TRADING_SYMBOL', 'SEM_SMST_SECURITY_ID', 'SEM_EXPIRY_DATE'], low_memory=False)
+        mcx_fut = df[(df['SEM_EXM_EXCH_ID'] == 'MCX') & (df['SEM_INSTRUMENT_NAME'] == 'FUTCOM')].copy()
+        mcx_fut['SEM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SEM_EXPIRY_DATE'])
+        mcx_fut = mcx_fut.sort_values('SEM_EXPIRY_DATE')
 
-tg_url = "https://api." + "telegram.org/bot" + TOKEN + "/sendMessage"
-requests.post(tg_url, data={"chat_id": CHAT, "text": "\n\n".join(out)}, timeout=20)
+        commodities = {}
+        for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
+            match = mcx_fut[mcx_fut['SEM_TRADING_SYMBOL'].str.startswith(sym + "-")]
+            if not match.empty:
+                commodities[sym] = int(match.iloc[0]['SEM_SMST_SECURITY_ID'])
+        return commodities
+    except Exception:
+        return {}
+
+def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
+    try:
+        exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
+        if exp_res.get('status') != 'success' or not exp_res.get('data'):
+            return f"🔹 *{name}*: Expiry Data Unavailable\n\n"
+        
+        expiry = exp_res['data'][0]
+        oc_res = dhan.option_chain(under_security_id=sec_id, under_exchange_segment=segment, expiry=expiry)
+        if oc_res.get('status') != 'success':
+            return f"🔹 *{name}*: Option Chain Unavailable\n\n"
+
+        spot = oc_res['data']['last_price']
+        oc = oc_res['data']['oc']
+
+        ce_vol, pe_vol = 0, 0
+        ce_gam_w, pe_gam_w = 0.0, 0.0
+
+        for strike_str, data in oc.items():
+            strike = float(strike_str)
+            if abs(strike - spot) <= (spot * 0.02):
+                ce, pe = data.get('ce', {}), data.get('pe', {})
+                cv, pv = ce.get('volume', 0), pe.get('volume', 0)
+                cg = abs(ce.get('greeks', {}).get('gamma', 0.0))
+                pg = abs(pe.get('greeks', {}).get('gamma', 0.0))
+
+                ce_vol += cv
+                pe_vol += pv
+                ce_gam_w += (cv * cg)
+                pe_gam_w += (pv * pg)
+
+        tot_vol = ce_vol + pe_vol
+        tot_gam = ce_gam_w + pe_gam_w
+
+        ce_v_pct = round((ce_vol / tot_vol) * 100, 1) if tot_vol > 0 else 0
+        pe_v_pct = round((pe_vol / tot_vol) * 100, 1) if tot_vol > 0 else 0
+        ce_g_pct = round((ce_gam_w / tot_gam) * 100, 1) if tot_gam > 0 else 0
+        pe_g_pct = round((pe_gam_w / tot_gam) * 100, 1) if tot_gam > 0 else 0
+
+        atm = round(spot / step) * step
+
+        if ce_v_pct >= 55 and ce_g_pct >= 55:
+            action = f"🟢 *BUY {name} {atm} CE*"
+        elif pe_v_pct >= 55 and pe_g_pct >= 55:
+            action = f"🔴 *BUY {name} {atm} PE*"
+        else:
+            action = "⏳ *NO TRADE (Mixed)*"
+
+        return (
+            f"🔹 *{name}* ({spot})\n"
+            f"   📊 CE: Vol *{ce_v_pct}%* | Gamma *{ce_g_pct}%*\n"
+            f"   📉 PE: Vol *{pe_v_pct}%* | Gamma *{pe_g_pct}%*\n"
+            f"   👉 {action}\n\n"
+        )
+    except Exception as e:
+        return f"🔹 *{name}*: Error ({str(e)})\n\n"
+
+if __name__ == "__main__":
+    msg = "🚀 *DHAN INDICES & COMMODITIES REPORT*\n\n"
+    
+    indices = [
+        ("NIFTY 50", 13, "IDX_I", 50),
+        ("BANKNIFTY", 25, "IDX_I", 100),
+        ("SENSEX", 51, "IDX_I", 100)
+    ]
+    for name, s_id, seg, stp in indices:
+        msg += analyze_gamma_volume(name, s_id, seg, stp)
+
+    msg += "🛢️ *MCX COMMODITIES*\n\n"
+    mcx_ids = get_mcx_active_futures()
+    comm_steps = {"CRUDEOIL": 50, "NATURALGAS": 5, "GOLDM": 100, "SILVERM": 250}
+    
+    for c_name, c_id in mcx_ids.items():
+        msg += analyze_gamma_volume(c_name, c_id, "MCX_COMM", comm_steps.get(c_name, 50))
+
+    send_tg(msg)
