@@ -1,10 +1,12 @@
-name: Dhan BTST & Commodities Alert
+name: Dhan Auto-Notifications (30 Mins)
 
 on:
   workflow_dispatch:
   schedule:
+    # సోమవారం - శుక్రవారం: ఉదయం 09:30 AM IST (04:00 UTC) నుంచి రాత్రి 10:30 PM IST (17:00 UTC) వరకు ప్రతి 30 నిమిషాలకు!
+    - cron: '0,30 4-16 * * 1-5'
+    # మధ్యాహ్నం 3:10 PM IST (09:40 UTC -> 09:25 UTC) ప్రత్యేక BTST అలర్ట్
     - cron: '25 9 * * 1-5'
-    - cron: '15 13 * * 1-5'
 
 jobs:
   run-alert:
@@ -19,6 +21,4 @@ jobs:
         env:
           DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
           DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python btst_alert.py
