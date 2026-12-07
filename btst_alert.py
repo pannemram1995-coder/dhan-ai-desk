@@ -8,39 +8,44 @@ ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
-# మీ ntfy యాప్ టాపిక్ పేరు
 NTFY_TOPIC = "pavan_dhan_algo_99"
 
 dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
 dhan = dhanhq(dhan_context)
 
 def send_alerts(msg):
-    # 1. నేరుగా మీ ఫోన్ ntfy యాప్‌కు వాట్సాప్ లాగే నోటిఫికేషన్ పంపుతుంది!
     try:
-        r = requests.post(f"https://ntfy.sh{NTFY_TOPIC}", data=msg.encode('utf-8'), headers={"Title": "Dhan Gamma & Volume Alert"})
+        r = requests.post(
+            f"https://ntfy.sh{NTFY_TOPIC}",
+            data=msg.encode("utf-8"),
+            headers={"Title": "Dhan Gamma & Volume Alert"}
+        )
         print("ntfy Status:", r.status_code)
     except Exception as e:
         print("ntfy Error:", e)
 
-    # 2. Telegram Alert
     if TG_TOKEN and TG_CHAT_ID:
-        url = f"https://telegram.org{TG_TOKEN}/sendMessage"
-        res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
-        print("Telegram Status:", res.status_code)
+        try:
+            url = f"https://telegram.org{TG_TOKEN}/sendMessage"
+            res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
+            print("Telegram Status:", res.status_code)
+        except Exception as e:
+            print("Telegram Error:", e)
 
 def get_mcx_active_futures():
     try:
-        url = "https://dhan.co"
-        df = pd.read_csv(url, low_memory=False, on_bad_lines='skip')
-        mcx_fut = df[(df['EXCH_ID'] == 'MCX') & (df['INSTRUMENT'] == 'FUTCOM')].copy()
-        mcx_fut['SM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SM_EXPIRY_DATE'], errors='coerce')
-        mcx_fut = mcx_fut.dropna(subset=['SM_EXPIRY_DATE']).sort_values('SM_EXPIRY_DATE')
+        base = "https://dhan.co"
+        csv_url = base + "api-scrip-master-detailed.csv"
+        df = pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
+        mcx = df[(df["EXCH_ID"] == "MCX") & (df["INSTRUMENT"] == "FUTCOM")].copy()
+        mcx["SM_EXPIRY_DATE"] = pd.to_datetime(mcx["SM_EXPIRY_DATE"], errors="coerce")
+        mcx = mcx.dropna(subset=["SM_EXPIRY_DATE"]).sort_values("SM_EXPIRY_DATE")
 
         commodities = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            match = mcx_fut[mcx_fut['UNDERLYING_SYMBOL'].astype(str).str.strip() == sym]
+            match = mcx[mcx["UNDERLYING_SYMBOL"].astype(str).str.strip() == sym]
             if not match.empty:
-                commodities[sym] = int(match.iloc[0]['SECURITY_ID'])
+                commodities[sym] = int(match.iloc[0]["SECURITY_ID"])
         return commodities
     except Exception as e:
         print("MCX Error:", e)
@@ -49,16 +54,16 @@ def get_mcx_active_futures():
 def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
     try:
         exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
-        if exp_res.get('status') != 'success' or not exp_res.get('data'):
+        if exp_res.get("status") != "success" or not exp_res.get("data"):
             return f"🔹 {name}: Market Closed\n\n"
-        
-        expiry = exp_res['data'][0]
+
+        expiry = exp_res["data"][0]
         oc_res = dhan.option_chain(under_security_id=sec_id, under_exchange_segment=segment, expiry=expiry)
-        if oc_res.get('status') != 'success':
+        if oc_res.get("status") != "success":
             return f"🔹 {name}: Option Chain Unavailable\n\n"
 
-        spot = oc_res['data']['last_price']
-        oc = oc_res['data']['oc']
+        spot = oc_res["data"]["last_price"]
+        oc = oc_res["data"]["oc"]
 
         ce_vol, pe_vol = 0, 0
         ce_gam_w, pe_gam_w = 0.0, 0.0
@@ -66,15 +71,15 @@ def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
         for strike_str, data in oc.items():
             strike = float(strike_str)
             if abs(strike - spot) <= (spot * 0.02):
-                ce, pe = data.get('ce', {}), data.get('pe', {})
-                cv, pv = ce.get('volume', 0), pe.get('volume', 0)
-                cg = abs(ce.get('greeks', {}).get('gamma', 0.0))
-                pg = abs(pe.get('greeks', {}).get('gamma', 0.0))
+                ce, pe = data.get("ce", {}), data.get("pe", {})
+                cv, pv = ce.get("volume", 0), pe.get("volume", 0)
+                cg = abs(ce.get("greeks", {}).get("gamma", 0.0))
+                pg = abs(pe.get("greeks", {}).get("gamma", 0.0))
 
                 ce_vol += cv
                 pe_vol += pv
-                ce_gam_w += (cv * cg)
-                pe_gam_w += (pv * pg)
+                ce_gam_w += cv * cg
+                pe_gam_w += pv * pg
 
         tot_vol = ce_vol + pe_vol
         tot_gam = ce_gam_w + pe_gam_w
@@ -104,14 +109,14 @@ def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
 
 if __name__ == "__main__":
     msg = "🚀 DHAN INDICES & COMMODITIES REPORT\n\n"
-    
+
     for name, s_id, seg, stp in [("NIFTY 50", 13, "IDX_I", 50), ("BANKNIFTY", 25, "IDX_I", 100), ("SENSEX", 51, "IDX_I", 100)]:
         msg += analyze_gamma_volume(name, s_id, seg, stp)
 
     msg += "🛢️ MCX COMMODITIES\n\n"
     mcx_ids = get_mcx_active_futures()
     comm_steps = {"CRUDEOIL": 50, "NATURALGAS": 5, "GOLDM": 100, "SILVERM": 250}
-    
+
     for c_name, c_id in mcx_ids.items():
         msg += analyze_gamma_volume(c_name, c_id, "MCX_COMM", comm_steps.get(c_name, 50))
 
