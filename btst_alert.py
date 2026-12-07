@@ -14,36 +14,36 @@ dhan = dhanhq(dhan_context)
 def send_tg(msg):
     url = f"https://telegram.org{TG_TOKEN}/sendMessage"
     res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
-    print("Telegram Response:", res.status_code, res.text)
+    print("Telegram Status:", res.status_code)
 
 def get_mcx_active_futures():
     try:
         url = "https://dhan.co"
-        df = pd.read_csv(url, usecols=['SEM_EXM_EXCH_ID', 'SEM_INSTRUMENT_NAME', 'SEM_TRADING_SYMBOL', 'SEM_SMST_SECURITY_ID', 'SEM_EXPIRY_DATE'], low_memory=False)
-        mcx_fut = df[(df['SEM_EXM_EXCH_ID'] == 'MCX') & (df['SEM_INSTRUMENT_NAME'] == 'FUTCOM')].copy()
-        mcx_fut['SEM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SEM_EXPIRY_DATE'])
-        mcx_fut = mcx_fut.sort_values('SEM_EXPIRY_DATE')
+        df = pd.read_csv(url, usecols=['EXCH_ID', 'INSTRUMENT', 'UNDERLYING_SYMBOL', 'SECURITY_ID', 'SM_EXPIRY_DATE'], low_memory=False)
+        mcx_fut = df[(df['EXCH_ID'] == 'MCX') & (df['INSTRUMENT'] == 'FUTCOM')].copy()
+        mcx_fut['SM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SM_EXPIRY_DATE'])
+        mcx_fut = mcx_fut.sort_values('SM_EXPIRY_DATE')
 
         commodities = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            match = mcx_fut[mcx_fut['SEM_TRADING_SYMBOL'].str.startswith(sym + "-")]
+            match = mcx_fut[mcx_fut['UNDERLYING_SYMBOL'] == sym]
             if not match.empty:
-                commodities[sym] = int(match.iloc[0]['SEM_SMST_SECURITY_ID'])
+                commodities[sym] = int(match.iloc[0]['SECURITY_ID'])
         return commodities
     except Exception as e:
-        print("MCX CSV Error:", e)
+        print("MCX Error:", e)
         return {}
 
 def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
     try:
         exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
         if exp_res.get('status') != 'success' or not exp_res.get('data'):
-            return f"🔹 {name}: Expiry Data Unavailable\n\n"
+            return f"🔹 {name}: {exp_res.get('remarks', 'No Expiry Data')}\n\n"
         
         expiry = exp_res['data'][0]
         oc_res = dhan.option_chain(under_security_id=sec_id, under_exchange_segment=segment, expiry=expiry)
         if oc_res.get('status') != 'success':
-            return f"🔹 {name}: Option Chain Unavailable\n\n"
+            return f"🔹 {name}: Option Chain Error\n\n"
 
         spot = oc_res['data']['last_price']
         oc = oc_res['data']['oc']
@@ -93,12 +93,7 @@ def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
 if __name__ == "__main__":
     msg = "🚀 DHAN INDICES & COMMODITIES REPORT\n\n"
     
-    indices = [
-        ("NIFTY 50", 13, "IDX_I", 50),
-        ("BANKNIFTY", 25, "IDX_I", 100),
-        ("SENSEX", 51, "IDX_I", 100)
-    ]
-    for name, s_id, seg, stp in indices:
+    for name, s_id, seg, stp in [("NIFTY 50", 13, "IDX_I", 50), ("BANKNIFTY", 25, "IDX_I", 100), ("SENSEX", 51, "IDX_I", 100)]:
         msg += analyze_gamma_volume(name, s_id, seg, stp)
 
     msg += "🛢️ MCX COMMODITIES\n\n"
