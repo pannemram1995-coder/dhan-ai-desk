@@ -1,5 +1,4 @@
 import os
-import urllib.parse
 import requests
 import pandas as pd
 from dhanhq import dhanhq, DhanContext
@@ -9,26 +8,25 @@ ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
-# (ఐచ్ఛికం) WhatsApp లో కూడా మెసేజ్ రావాలంటే CallMeBot వివరాలు ఇక్కడ ఇవ్వండి
-WA_PHONE = os.environ.get("WA_PHONE", "")      # ఉదాహరణకు: 919876543210
-WA_APIKEY = os.environ.get("WA_APIKEY", "")    # CallMeBot నుంచి వచ్చిన API Key
+# మీ ntfy యాప్ టాపిక్ పేరు
+NTFY_TOPIC = "pavan_dhan_algo_99"
 
 dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
 dhan = dhanhq(dhan_context)
 
 def send_alerts(msg):
-    # 1. Telegram Alert
+    # 1. నేరుగా మీ ఫోన్ ntfy యాప్‌కు వాట్సాప్ లాగే నోటిఫికేషన్ పంపుతుంది!
+    try:
+        r = requests.post(f"https://ntfy.sh{NTFY_TOPIC}", data=msg.encode('utf-8'), headers={"Title": "Dhan Gamma & Volume Alert"})
+        print("ntfy Status:", r.status_code)
+    except Exception as e:
+        print("ntfy Error:", e)
+
+    # 2. Telegram Alert
     if TG_TOKEN and TG_CHAT_ID:
         url = f"https://telegram.org{TG_TOKEN}/sendMessage"
         res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
         print("Telegram Status:", res.status_code)
-    
-    # 2. WhatsApp Alert (CallMeBot)
-    if WA_PHONE and WA_APIKEY:
-        encoded_msg = urllib.parse.quote(msg)
-        wa_url = f"https://callmebot.com{WA_PHONE}&text={encoded_msg}&apikey={WA_APIKEY}"
-        wa_res = requests.get(wa_url)
-        print("WhatsApp Status:", wa_res.status_code)
 
 def get_mcx_active_futures():
     try:
@@ -52,7 +50,7 @@ def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
     try:
         exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
         if exp_res.get('status') != 'success' or not exp_res.get('data'):
-            return f"🔹 {name}: Market Closed (No Live Option Chain)\n\n"
+            return f"🔹 {name}: Market Closed\n\n"
         
         expiry = exp_res['data'][0]
         oc_res = dhan.option_chain(under_security_id=sec_id, under_exchange_segment=segment, expiry=expiry)
