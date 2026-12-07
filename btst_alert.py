@@ -5,8 +5,6 @@ from dhanhq import dhanhq, DhanContext
 
 CLIENT_ID = os.environ.get("DHAN_CLIENT_ID")
 ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
-TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
-TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 NTFY_TOPIC = "pavan_dhan_algo_99"
 
@@ -15,8 +13,9 @@ dhan = dhanhq(dhan_context)
 
 def send_alerts(msg):
     try:
+        ntfy_url = "https://ntfy.sh" + "/" + NTFY_TOPIC
         r = requests.post(
-            f"https://ntfy.sh{NTFY_TOPIC}",
+            ntfy_url,
             data=msg.encode("utf-8"),
             headers={"Title": "Dhan Gamma & Volume Alert"}
         )
@@ -24,18 +23,9 @@ def send_alerts(msg):
     except Exception as e:
         print("ntfy Error:", e)
 
-    if TG_TOKEN and TG_CHAT_ID:
-        try:
-            url = f"https://telegram.org{TG_TOKEN}/sendMessage"
-            res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
-            print("Telegram Status:", res.status_code)
-        except Exception as e:
-            print("Telegram Error:", e)
-
 def get_mcx_active_futures():
     try:
-        base = "https://dhan.co"
-        csv_url = base + "api-scrip-master-detailed.csv"
+        csv_url = "https://dhan.co" + "/" + "api-scrip-master-detailed.csv"
         df = pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
         mcx = df[(df["EXCH_ID"] == "MCX") & (df["INSTRUMENT"] == "FUTCOM")].copy()
         mcx["SM_EXPIRY_DATE"] = pd.to_datetime(mcx["SM_EXPIRY_DATE"], errors="coerce")
