@@ -1,4 +1,5 @@
 import os
+import urllib.parse
 import requests
 import pandas as pd
 from dhanhq import dhanhq, DhanContext
@@ -8,27 +9,40 @@ ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
+# (ఐచ్ఛికం) WhatsApp లో కూడా మెసేజ్ రావాలంటే CallMeBot వివరాలు ఇక్కడ ఇవ్వండి
+WA_PHONE = os.environ.get("WA_PHONE", "")      # ఉదాహరణకు: 919876543210
+WA_APIKEY = os.environ.get("WA_APIKEY", "")    # CallMeBot నుంచి వచ్చిన API Key
+
 dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
 dhan = dhanhq(dhan_context)
 
-def send_tg(msg):
-    url = f"https://telegram.org{TG_TOKEN}/sendMessage"
-    res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
-    print("Telegram Status:", res.status_code)
+def send_alerts(msg):
+    # 1. Telegram Alert
+    if TG_TOKEN and TG_CHAT_ID:
+        url = f"https://telegram.org{TG_TOKEN}/sendMessage"
+        res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
+        print("Telegram Status:", res.status_code)
+    
+    # 2. WhatsApp Alert (CallMeBot)
+    if WA_PHONE and WA_APIKEY:
+        encoded_msg = urllib.parse.quote(msg)
+        wa_url = f"https://callmebot.com{WA_PHONE}&text={encoded_msg}&apikey={WA_APIKEY}"
+        wa_res = requests.get(wa_url)
+        print("WhatsApp Status:", wa_res.status_code)
 
 def get_mcx_active_futures():
     try:
         url = "https://dhan.co"
         df = pd.read_csv(url, low_memory=False, on_bad_lines='skip')
-        mcx_fut = df[(df['SEM_EXM_EXCH_ID'] == 'MCX') & (df['SEM_INSTRUMENT_NAME'] == 'FUTCOM')].copy()
-        mcx_fut['SEM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SEM_EXPIRY_DATE'], errors='coerce')
-        mcx_fut = mcx_fut.dropna(subset=['SEM_EXPIRY_DATE']).sort_values('SEM_EXPIRY_DATE')
+        mcx_fut = df[(df['EXCH_ID'] == 'MCX') & (df['INSTRUMENT'] == 'FUTCOM')].copy()
+        mcx_fut['SM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SM_EXPIRY_DATE'], errors='coerce')
+        mcx_fut = mcx_fut.dropna(subset=['SM_EXPIRY_DATE']).sort_values('SM_EXPIRY_DATE')
 
         commodities = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            match = mcx_fut[mcx_fut['SEM_TRADING_SYMBOL'].astype(str).str.startswith(sym + "-")]
+            match = mcx_fut[mcx_fut['UNDERLYING_SYMBOL'].astype(str).str.strip() == sym]
             if not match.empty:
-                commodities[sym] = int(match.iloc[0]['SEM_SMST_SECURITY_ID'])
+                commodities[sym] = int(match.iloc[0]['SECURITY_ID'])
         return commodities
     except Exception as e:
         print("MCX Error:", e)
@@ -104,4 +118,4 @@ if __name__ == "__main__":
         msg += analyze_gamma_volume(c_name, c_id, "MCX_COMM", comm_steps.get(c_name, 50))
 
     print(msg)
-    send_tg(msg)
+    send_alerts(msg)
