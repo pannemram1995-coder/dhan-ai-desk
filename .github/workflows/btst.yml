@@ -1,15 +1,33 @@
-name: Daily BTST Phone Alert
+name: Dhan BTST & Commodities Alert
+
 on:
-  schedule:
-    # 9:20 AM IST (03:50 UTC) Morning Exit & Gap Alert
-    - cron: '50 3 * * 1-5'
-    # 3:10 PM IST (09:40 UTC) Evening BTST Entry Alert
-    - cron: '40 9 * * 1-5'
   workflow_dispatch:
+  schedule:
+    # 1. మధ్యాహ్నం 2:55 PM IST (09:25 UTC) -> సరిగ్గా 3:05-3:12 PM కి Indices BTST అలర్ట్ వస్తుంది
+    - cron: '25 9 * * 1-5'
+    # 2. సాయంత్రం 6:45 PM IST (13:15 UTC) -> సరిగ్గా 7:00 PM కి MCX Commodities (Crude/Gold/Silver) అలర్ట్ వస్తుంది
+    - cron: '15 13 * * 1-5'
+
 jobs:
-  send-alert:
+  run-alert:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: pip install yfinance pandas numpy hmmlearn requests
-      - run: python btst_alert.py
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Dhan Gamma & Volume Alert
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python btst_alert.py
+        
