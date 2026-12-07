@@ -19,16 +19,16 @@ def send_tg(msg):
 def get_mcx_active_futures():
     try:
         url = "https://dhan.co"
-        df = pd.read_csv(url, usecols=['EXCH_ID', 'INSTRUMENT', 'UNDERLYING_SYMBOL', 'SECURITY_ID', 'SM_EXPIRY_DATE'], low_memory=False)
-        mcx_fut = df[(df['EXCH_ID'] == 'MCX') & (df['INSTRUMENT'] == 'FUTCOM')].copy()
-        mcx_fut['SM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SM_EXPIRY_DATE'])
-        mcx_fut = mcx_fut.sort_values('SM_EXPIRY_DATE')
+        df = pd.read_csv(url, low_memory=False)
+        mcx_fut = df[(df['SEM_EXM_EXCH_ID'] == 'MCX') & (df['SEM_INSTRUMENT_NAME'] == 'FUTCOM')].copy()
+        mcx_fut['SEM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SEM_EXPIRY_DATE'])
+        mcx_fut = mcx_fut.sort_values('SEM_EXPIRY_DATE')
 
         commodities = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            match = mcx_fut[mcx_fut['UNDERLYING_SYMBOL'] == sym]
+            match = mcx_fut[mcx_fut['SEM_TRADING_SYMBOL'].str.startswith(sym + "-")]
             if not match.empty:
-                commodities[sym] = int(match.iloc[0]['SECURITY_ID'])
+                commodities[sym] = int(match.iloc[0]['SEM_SMST_SECURITY_ID'])
         return commodities
     except Exception as e:
         print("MCX Error:", e)
@@ -38,12 +38,12 @@ def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
     try:
         exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
         if exp_res.get('status') != 'success' or not exp_res.get('data'):
-            return f"🔹 {name}: {exp_res.get('remarks', 'No Expiry Data')}\n\n"
+            return f"🔹 {name}: Market Closed / No Expiry Data\n\n"
         
         expiry = exp_res['data'][0]
         oc_res = dhan.option_chain(under_security_id=sec_id, under_exchange_segment=segment, expiry=expiry)
         if oc_res.get('status') != 'success':
-            return f"🔹 {name}: Option Chain Error\n\n"
+            return f"🔹 {name}: Option Chain Unavailable\n\n"
 
         spot = oc_res['data']['last_price']
         oc = oc_res['data']['oc']
