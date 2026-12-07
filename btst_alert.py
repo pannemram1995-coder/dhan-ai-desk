@@ -19,14 +19,14 @@ def send_tg(msg):
 def get_mcx_active_futures():
     try:
         url = "https://dhan.co"
-        df = pd.read_csv(url, low_memory=False)
+        df = pd.read_csv(url, low_memory=False, on_bad_lines='skip')
         mcx_fut = df[(df['SEM_EXM_EXCH_ID'] == 'MCX') & (df['SEM_INSTRUMENT_NAME'] == 'FUTCOM')].copy()
-        mcx_fut['SEM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SEM_EXPIRY_DATE'])
-        mcx_fut = mcx_fut.sort_values('SEM_EXPIRY_DATE')
+        mcx_fut['SEM_EXPIRY_DATE'] = pd.to_datetime(mcx_fut['SEM_EXPIRY_DATE'], errors='coerce')
+        mcx_fut = mcx_fut.dropna(subset=['SEM_EXPIRY_DATE']).sort_values('SEM_EXPIRY_DATE')
 
         commodities = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            match = mcx_fut[mcx_fut['SEM_TRADING_SYMBOL'].str.startswith(sym + "-")]
+            match = mcx_fut[mcx_fut['SEM_TRADING_SYMBOL'].astype(str).str.startswith(sym + "-")]
             if not match.empty:
                 commodities[sym] = int(match.iloc[0]['SEM_SMST_SECURITY_ID'])
         return commodities
@@ -38,7 +38,7 @@ def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
     try:
         exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
         if exp_res.get('status') != 'success' or not exp_res.get('data'):
-            return f"🔹 {name}: Market Closed / No Expiry Data\n\n"
+            return f"🔹 {name}: Market Closed (No Live Option Chain)\n\n"
         
         expiry = exp_res['data'][0]
         oc_res = dhan.option_chain(under_security_id=sec_id, under_exchange_segment=segment, expiry=expiry)
