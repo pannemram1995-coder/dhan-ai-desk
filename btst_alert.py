@@ -1,7 +1,7 @@
 import os
 import requests
 import pandas as pd
-from dhanhq import dhanhq
+from dhanhq import dhanhq, DhanContext
 
 # GitHub Secrets నుంచి వివరాలు తీసుకుంటుంది
 CLIENT_ID = os.environ.get("DHAN_CLIENT_ID")
@@ -9,7 +9,9 @@ ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
-dhan = dhanhq(CLIENT_ID, ACCESS_TOKEN)
+# కొత్త dhanhq v2.3.0 కనెక్షన్ పద్ధతి
+dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
+dhan = dhanhq(dhan_context)
 
 def send_tg(msg):
     url = f"https://telegram.org{TG_TOKEN}/sendMessage"
