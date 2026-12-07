@@ -3,22 +3,20 @@ import requests
 import pandas as pd
 from dhanhq import dhanhq, DhanContext
 
-# GitHub Secrets నుంచి వివరాలు తీసుకుంటుంది
 CLIENT_ID = os.environ.get("DHAN_CLIENT_ID")
 ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
-# కొత్త dhanhq v2.3.0 కనెక్షన్ పద్ధతి
 dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
 dhan = dhanhq(dhan_context)
 
 def send_tg(msg):
     url = f"https://telegram.org{TG_TOKEN}/sendMessage"
-    requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg, "parse_mode": "Markdown"})
+    res = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg})
+    print("Telegram Response:", res.status_code, res.text)
 
 def get_mcx_active_futures():
-    """Dhan Master CSV నుంచి ప్రస్తుత నెల MCX Commodities Security IDs తెచ్చుకుంటుంది"""
     try:
         url = "https://dhan.co"
         df = pd.read_csv(url, usecols=['SEM_EXM_EXCH_ID', 'SEM_INSTRUMENT_NAME', 'SEM_TRADING_SYMBOL', 'SEM_SMST_SECURITY_ID', 'SEM_EXPIRY_DATE'], low_memory=False)
@@ -32,19 +30,20 @@ def get_mcx_active_futures():
             if not match.empty:
                 commodities[sym] = int(match.iloc[0]['SEM_SMST_SECURITY_ID'])
         return commodities
-    except Exception:
+    except Exception as e:
+        print("MCX CSV Error:", e)
         return {}
 
 def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
     try:
         exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
         if exp_res.get('status') != 'success' or not exp_res.get('data'):
-            return f"🔹 *{name}*: Expiry Data Unavailable\n\n"
+            return f"🔹 {name}: Expiry Data Unavailable\n\n"
         
         expiry = exp_res['data'][0]
         oc_res = dhan.option_chain(under_security_id=sec_id, under_exchange_segment=segment, expiry=expiry)
         if oc_res.get('status') != 'success':
-            return f"🔹 *{name}*: Option Chain Unavailable\n\n"
+            return f"🔹 {name}: Option Chain Unavailable\n\n"
 
         spot = oc_res['data']['last_price']
         oc = oc_res['data']['oc']
@@ -76,23 +75,23 @@ def analyze_gamma_volume(name, sec_id, segment="IDX_I", step=50):
         atm = round(spot / step) * step
 
         if ce_v_pct >= 55 and ce_g_pct >= 55:
-            action = f"🟢 *BUY {name} {atm} CE*"
+            action = f"🟢 BUY {name} {atm} CE"
         elif pe_v_pct >= 55 and pe_g_pct >= 55:
-            action = f"🔴 *BUY {name} {atm} PE*"
+            action = f"🔴 BUY {name} {atm} PE"
         else:
-            action = "⏳ *NO TRADE (Mixed)*"
+            action = "⏳ NO TRADE (Mixed)"
 
         return (
-            f"🔹 *{name}* ({spot})\n"
-            f"   📊 CE: Vol *{ce_v_pct}%* | Gamma *{ce_g_pct}%*\n"
-            f"   📉 PE: Vol *{pe_v_pct}%* | Gamma *{pe_g_pct}%*\n"
+            f"🔹 {name} ({spot})\n"
+            f"   📊 CE: Vol {ce_v_pct}% | Gamma {ce_g_pct}%\n"
+            f"   📉 PE: Vol {pe_v_pct}% | Gamma {pe_g_pct}%\n"
             f"   👉 {action}\n\n"
         )
     except Exception as e:
-        return f"🔹 *{name}*: Error ({str(e)})\n\n"
+        return f"🔹 {name}: Error ({str(e)})\n\n"
 
 if __name__ == "__main__":
-    msg = "🚀 *DHAN INDICES & COMMODITIES REPORT*\n\n"
+    msg = "🚀 DHAN INDICES & COMMODITIES REPORT\n\n"
     
     indices = [
         ("NIFTY 50", 13, "IDX_I", 50),
@@ -102,11 +101,12 @@ if __name__ == "__main__":
     for name, s_id, seg, stp in indices:
         msg += analyze_gamma_volume(name, s_id, seg, stp)
 
-    msg += "🛢️ *MCX COMMODITIES*\n\n"
+    msg += "🛢️ MCX COMMODITIES\n\n"
     mcx_ids = get_mcx_active_futures()
     comm_steps = {"CRUDEOIL": 50, "NATURALGAS": 5, "GOLDM": 100, "SILVERM": 250}
     
     for c_name, c_id in mcx_ids.items():
         msg += analyze_gamma_volume(c_name, c_id, "MCX_COMM", comm_steps.get(c_name, 50))
 
+    print(msg)
     send_tg(msg)
