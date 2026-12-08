@@ -11,25 +11,33 @@ dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
 dhan = dhanhq(dhan_context)
 
 def send_alerts(msg):
-    ntfy_url = "https://ntfy.sh" + "/" + NTFY_TOPIC
+    ntfy_url = f"https://ntfy.sh{NTFY_TOPIC}"
     requests.post(ntfy_url, data=msg.encode("utf-8"), headers={"Title": "Dhan Live Trade Signal"})
 
 def get_mcx_ids():
     try:
-        csv_url = "https://dhan.co" + "/" + "api-scrip-master.csv"
+        # అధికారిక DhanHQ Scrip Master URL
+        csv_url = "https://images.dhan.co/api-data/api-scrip-master.csv"
         df = pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
-        mcx = df[df["SEM_EXM_EXCH_ID"].astype(str).str.contains("MCX", na=False)].copy()
+        
+        mcx = df[df["SEM_EXM_EXCH_ID"].astype(str).str.strip() == "MCX"].copy()
         mcx = mcx[mcx["SEM_INSTRUMENT_NAME"].astype(str).str.contains("FUT", na=False)]
+        
         mcx["SEM_EXPIRY_DATE"] = pd.to_datetime(mcx["SEM_EXPIRY_DATE"], errors="coerce")
-        mcx = mcx.dropna(subset=["SEM_EXPIRY_DATE"]).sort_values("SEM_EXPIRY_DATE")
+        today = pd.Timestamp.now().normalize()
+        mcx = mcx[mcx["SEM_EXPIRY_DATE"] >= today].sort_values("SEM_EXPIRY_DATE")
 
         res = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            m = mcx[mcx["SEM_TRADING_SYMBOL"].astype(str).str.contains(sym, na=False)]
+            # ఖచ్చితమైన సింబల్ మ్యాచింగ్ (ఉదా: CRUDEOILM రాకుండా CRUDEOIL మాత్రమే)
+            m = mcx[mcx["SEM_TRADING_SYMBOL"].astype(str).str.startswith(sym + "-")]
+            if m.empty:
+                m = mcx[mcx["SEM_CUSTOM_SYMBOL"].astype(str).str.startswith(sym + " ")]
             if not m.empty:
                 res[sym] = int(m.iloc[0]["SEM_SMST_SECURITY_ID"])
         return res
     except Exception as e:
+        print("MCX Error:", e)
         return {}
 
 def analyze(name, sec_id, segment="IDX_I", step=50):
