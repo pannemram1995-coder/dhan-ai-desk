@@ -20,17 +20,10 @@ def send_alerts(msg):
     requests.post(ntfy_url, data=msg.encode("utf-8"), headers={"Title": "Dhan Algo Test Signal"})
 
 def get_master_df():
-    # DhanHQ లైబ్రరీ అధికారిక మెథడ్ ద్వారా CSV డౌన్‌లోడ్
-    csv_url = "https://dhan.co"
-    df = pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
+    # DhanHQ అధికారిక SDK ఫంక్షన్ ద్వారా CSV డౌన్‌లోడ్
+    df = dhan.fetch_security_list("compact")
     df.columns = [c.strip().upper() for c in df.columns]
     return df
-
-def find_col(df, candidates):
-    for c in candidates:
-        if c in df.columns:
-            return c
-    raise KeyError(f"Columns found: {list(df.columns[:10])}")
 
 def get_today_order_count():
     try:
@@ -42,23 +35,15 @@ def get_today_order_count():
     return 0
 
 def get_option_security_id(df, exch_id, symbol, expiry, strike, opt_type):
-    c_exch = find_col(df, ["SEM_EXM_EXCH_ID", "EXCH_ID"])
-    c_sym = find_col(df, ["SEM_TRADING_SYMBOL", "UNDERLYING_SYMBOL", "SYMBOL_NAME"])
-    c_exp = find_col(df, ["SEM_EXPIRY_DATE", "SM_EXPIRY_DATE"])
-    c_strk = find_col(df, ["SEM_STRIKE_PRICE", "STRIKE_PRICE"])
-    c_opt = find_col(df, ["SEM_OPTION_TYPE", "OPTION_TYPE"])
-    c_id = find_col(df, ["SEM_SMST_SECURITY_ID", "SECURITY_ID"])
-    c_lot = find_col(df, ["SEM_LOT_UNITS", "LOT_SIZE"])
-
     sub = df[
-        (df[c_exch].astype(str).str.strip() == exch_id) &
-        (df[c_sym].astype(str).str.upper().str.startswith(symbol)) &
-        (df[c_exp].astype(str).str.startswith(expiry)) &
-        (pd.to_numeric(df[c_strk], errors="coerce") == float(strike)) &
-        (df[c_opt].astype(str).str.strip() == opt_type)
+        (df["SEM_EXM_EXCH_ID"].astype(str).str.strip() == exch_id) &
+        (df["SEM_TRADING_SYMBOL"].astype(str).str.upper().str.startswith(symbol)) &
+        (df["SEM_EXPIRY_DATE"].astype(str).str.startswith(expiry)) &
+        (pd.to_numeric(df["SEM_STRIKE_PRICE"], errors="coerce") == float(strike)) &
+        (df["SEM_OPTION_TYPE"].astype(str).str.strip() == opt_type)
     ]
     if not sub.empty:
-        return str(sub.iloc[0][c_id]), int(float(sub.iloc[0][c_lot]))
+        return str(sub.iloc[0]["SEM_SMST_SECURITY_ID"]), int(float(sub.iloc[0]["SEM_LOT_UNITS"]))
     return None, 0
 
 def place_auto_trade(df, exch_id, exch_segment, symbol, expiry, strike, opt_type, ltp):
@@ -154,11 +139,6 @@ if __name__ == "__main__":
     msg = f"🤖 DHAN ALGO [{mode_tag}] ({now_ist.strftime('%I:%M %p')})\n\n"
 
     df = get_master_df()
-    c_exch = find_col(df, ["SEM_EXM_EXCH_ID", "EXCH_ID"])
-    c_inst = find_col(df, ["SEM_INSTRUMENT_NAME", "INSTRUMENT"])
-    c_sym = find_col(df, ["SEM_TRADING_SYMBOL", "UNDERLYING_SYMBOL"])
-    c_exp = find_col(df, ["SEM_EXPIRY_DATE", "SM_EXPIRY_DATE"])
-    c_id = find_col(df, ["SEM_SMST_SECURITY_ID", "SECURITY_ID"])
 
     if (now_ist.hour == 9 and now_ist.minute >= 20) or (10 <= now_ist.hour <= 14) or (now_ist.hour == 15 and now_ist.minute <= 10):
         indices = [
@@ -172,18 +152,18 @@ if __name__ == "__main__":
     if 9 <= now_ist.hour <= 22:
         msg += "🛢️ MCX COMMODITIES\n\n"
         mcx_fut = df[
-            (df[c_exch].astype(str).str.strip() == "MCX") &
-            (df[c_inst].astype(str).str.strip() == "FUTCOM")
+            (df["SEM_EXM_EXCH_ID"].astype(str).str.strip() == "MCX") &
+            (df["SEM_INSTRUMENT_NAME"].astype(str).str.strip() == "FUTCOM")
         ].copy()
-        mcx_fut[c_exp] = pd.to_datetime(mcx_fut[c_exp], errors="coerce")
-        mcx_fut = mcx_fut[mcx_fut[c_exp] >= pd.Timestamp.now().normalize()].sort_values(c_exp)
+        mcx_fut["SEM_EXPIRY_DATE"] = pd.to_datetime(mcx_fut["SEM_EXPIRY_DATE"], errors="coerce")
+        mcx_fut = mcx_fut[mcx_fut["SEM_EXPIRY_DATE"] >= pd.Timestamp.now().normalize()].sort_values("SEM_EXPIRY_DATE")
 
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            m = mcx_fut[mcx_fut[c_sym].astype(str).str.upper().str.startswith(sym)]
+            m = mcx_fut[mcx_fut["SEM_TRADING_SYMBOL"].astype(str).str.upper().str.startswith(sym)]
             if sym == "CRUDEOIL":
-                m = m[~m[c_sym].astype(str).str.upper().str.startswith("CRUDEOILM")]
+                m = m[~m["SEM_TRADING_SYMBOL"].astype(str).str.upper().str.startswith("CRUDEOILM")]
             if not m.empty:
-                msg += analyze_and_trade(df, sym, sym, int(m.iloc[0][c_id]), "MCX_COMM", "MCX", dhan.MCX)
+                msg += analyze_and_trade(df, sym, sym, int(m.iloc[0]["SEM_SMST_SECURITY_ID"]), "MCX_COMM", "MCX", dhan.MCX)
 
     print(msg)
     send_alerts(msg)
