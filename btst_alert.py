@@ -4,15 +4,13 @@ import pandas as pd
 from datetime import datetime, timezone, timedelta
 from dhanhq import dhanhq, DhanContext
 
-# --- 1. GitHub Secrets నుండి వివరాలు తీసుకుంటుంది ---
 CLIENT_ID = os.environ.get("DHAN_CLIENT_ID")
 ACCESS_TOKEN = os.environ.get("DHAN_ACCESS_TOKEN")
 NTFY_TOPIC = "pavan_dhan_algo_99"
 
-# --- 2. సేఫ్ టెస్టింగ్ సెట్టింగ్స్ ---
-PAPER_TRADE = True      # True = టెస్ట్ మోడ్ (డబ్బు ఖర్చు కాదు) | False = లైవ్ ట్రేడ్
-MAX_TRADES_PER_DAY = 2  # రోజుకు గరిష్టంగా 2 ట్రేడ్స్
-LOTS_TO_TRADE = 1       # ప్రతి ట్రేడ్‌కు 1 లాట్
+PAPER_TRADE = True
+MAX_TRADES_PER_DAY = 2
+LOTS_TO_TRADE = 1
 
 dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
 dhan = dhanhq(dhan_context)
@@ -22,8 +20,17 @@ def send_alerts(msg):
     requests.post(ntfy_url, data=msg.encode("utf-8"), headers={"Title": "Dhan Algo Test Signal"})
 
 def get_master_df():
+    # DhanHQ లైబ్రరీ అధికారిక మెథడ్ ద్వారా CSV డౌన్‌లోడ్
     csv_url = "https://dhan.co"
-    return pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
+    df = pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
+    df.columns = [c.strip().upper() for c in df.columns]
+    return df
+
+def find_col(df, candidates):
+    for c in candidates:
+        if c in df.columns:
+            return c
+    raise KeyError(f"Columns found: {list(df.columns[:10])}")
 
 def get_today_order_count():
     try:
@@ -35,15 +42,23 @@ def get_today_order_count():
     return 0
 
 def get_option_security_id(df, exch_id, symbol, expiry, strike, opt_type):
+    c_exch = find_col(df, ["SEM_EXM_EXCH_ID", "EXCH_ID"])
+    c_sym = find_col(df, ["SEM_TRADING_SYMBOL", "UNDERLYING_SYMBOL", "SYMBOL_NAME"])
+    c_exp = find_col(df, ["SEM_EXPIRY_DATE", "SM_EXPIRY_DATE"])
+    c_strk = find_col(df, ["SEM_STRIKE_PRICE", "STRIKE_PRICE"])
+    c_opt = find_col(df, ["SEM_OPTION_TYPE", "OPTION_TYPE"])
+    c_id = find_col(df, ["SEM_SMST_SECURITY_ID", "SECURITY_ID"])
+    c_lot = find_col(df, ["SEM_LOT_UNITS", "LOT_SIZE"])
+
     sub = df[
-        (df["EXCH_ID"].astype(str).str.strip() == exch_id) &
-        (df["UNDERLYING_SYMBOL"].astype(str).str.strip() == symbol) &
-        (df["SM_EXPIRY_DATE"].astype(str).str.startswith(expiry)) &
-        (df["STRIKE_PRICE"].astype(float) == float(strike)) &
-        (df["OPTION_TYPE"].astype(str).str.strip() == opt_type)
+        (df[c_exch].astype(str).str.strip() == exch_id) &
+        (df[c_sym].astype(str).str.upper().str.startswith(symbol)) &
+        (df[c_exp].astype(str).str.startswith(expiry)) &
+        (pd.to_numeric(df[c_strk], errors="coerce") == float(strike)) &
+        (df[c_opt].astype(str).str.strip() == opt_type)
     ]
     if not sub.empty:
-        return str(sub.iloc[0]["SECURITY_ID"]), int(float(sub.iloc[0]["LOT_SIZE"]))
+        return str(sub.iloc[0][c_id]), int(float(sub.iloc[0][c_lot]))
     return None, 0
 
 def place_auto_trade(df, exch_id, exch_segment, symbol, expiry, strike, opt_type, ltp):
@@ -52,33 +67,29 @@ def place_auto_trade(df, exch_id, exch_segment, symbol, expiry, strike, opt_type
         return f"⚠️ Option ID Not Found ({symbol} {strike} {opt_type})"
 
     qty = lot_size * LOTS_TO_TRADE
-    sl_price = round(ltp * 0.80, 1)    # 20% స్టాప్-లాస్
-    tgt_price = round(ltp * 1.35, 1)   # 35% టార్గెట్
+    sl_price = round(ltp * 0.80, 1)
+    tgt_price = round(ltp * 1.35, 1)
 
-    # టెస్టింగ్ మోడ్ ఆన్‌లో ఉంటే అసలు ఆర్డర్ పెట్టదు
     if PAPER_TRADE:
         return f"🧪 [TEST MODE] Virtual BUY {symbol} {strike} {opt_type} | Qty: {qty} @ ₹{ltp} | SL: ₹{sl_price} | Tgt: ₹{tgt_price}"
 
     if get_today_order_count() >= MAX_TRADES_PER_DAY:
         return f"⚠️ Max Trades ({MAX_TRADES_PER_DAY}) Reached."
 
-    try:
-        order_res = dhan.place_order(
+    order_res = dhan.place_order(
+        security_id=sec_id, exchange_segment=exch_segment,
+        transaction_type=dhan.BUY, quantity=qty,
+        order_type=dhan.MARKET, product_type=dhan.INTRA, price=0
+    )
+    if order_res.get("status") == "success":
+        dhan.place_order(
             security_id=sec_id, exchange_segment=exch_segment,
-            transaction_type=dhan.BUY, quantity=qty,
-            order_type=dhan.MARKET, product_type=dhan.INTRA, price=0
+            transaction_type=dhan.SELL, quantity=qty,
+            order_type=dhan.SLM, product_type=dhan.INTRA,
+            price=0, trigger_price=sl_price
         )
-        if order_res.get("status") == "success":
-            dhan.place_order(
-                security_id=sec_id, exchange_segment=exch_segment,
-                transaction_type=dhan.SELL, quantity=qty,
-                order_type=dhan.SLM, product_type=dhan.INTRA,
-                price=0, trigger_price=sl_price
-            )
-            return f"✅ LIVE ORDER PLACED! Qty: {qty} | SL: ₹{sl_price} | Tgt: ₹{tgt_price}"
-        return f"❌ ORDER FAILED: {order_res.get('remarks', order_res)}"
-    except Exception as e:
-        return f"❌ ORDER ERROR: {str(e)}"
+        return f"✅ LIVE ORDER PLACED! Qty: {qty} | SL: ₹{sl_price} | Tgt: ₹{tgt_price}"
+    return f"❌ ORDER FAILED: {order_res.get('remarks', order_res)}"
 
 def analyze_and_trade(df, name, sym_code, under_id, under_seg, order_exch, order_seg):
     try:
@@ -143,6 +154,11 @@ if __name__ == "__main__":
     msg = f"🤖 DHAN ALGO [{mode_tag}] ({now_ist.strftime('%I:%M %p')})\n\n"
 
     df = get_master_df()
+    c_exch = find_col(df, ["SEM_EXM_EXCH_ID", "EXCH_ID"])
+    c_inst = find_col(df, ["SEM_INSTRUMENT_NAME", "INSTRUMENT"])
+    c_sym = find_col(df, ["SEM_TRADING_SYMBOL", "UNDERLYING_SYMBOL"])
+    c_exp = find_col(df, ["SEM_EXPIRY_DATE", "SM_EXPIRY_DATE"])
+    c_id = find_col(df, ["SEM_SMST_SECURITY_ID", "SECURITY_ID"])
 
     if (now_ist.hour == 9 and now_ist.minute >= 20) or (10 <= now_ist.hour <= 14) or (now_ist.hour == 15 and now_ist.minute <= 10):
         indices = [
@@ -155,14 +171,19 @@ if __name__ == "__main__":
 
     if 9 <= now_ist.hour <= 22:
         msg += "🛢️ MCX COMMODITIES\n\n"
-        mcx_fut = df[(df["EXCH_ID"] == "MCX") & (df["INSTRUMENT"] == "FUTCOM")].copy()
-        mcx_fut["SM_EXPIRY_DATE"] = pd.to_datetime(mcx_fut["SM_EXPIRY_DATE"], errors="coerce")
-        mcx_fut = mcx_fut[mcx_fut["SM_EXPIRY_DATE"] >= pd.Timestamp.now().normalize()].sort_values("SM_EXPIRY_DATE")
+        mcx_fut = df[
+            (df[c_exch].astype(str).str.strip() == "MCX") &
+            (df[c_inst].astype(str).str.strip() == "FUTCOM")
+        ].copy()
+        mcx_fut[c_exp] = pd.to_datetime(mcx_fut[c_exp], errors="coerce")
+        mcx_fut = mcx_fut[mcx_fut[c_exp] >= pd.Timestamp.now().normalize()].sort_values(c_exp)
 
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            m = mcx_fut[mcx_fut["UNDERLYING_SYMBOL"].astype(str).str.strip() == sym]
+            m = mcx_fut[mcx_fut[c_sym].astype(str).str.upper().str.startswith(sym)]
+            if sym == "CRUDEOIL":
+                m = m[~m[c_sym].astype(str).str.upper().str.startswith("CRUDEOILM")]
             if not m.empty:
-                msg += analyze_and_trade(df, sym, sym, int(m.iloc[0]["SECURITY_ID"]), "MCX_COMM", "MCX", dhan.MCX)
+                msg += analyze_and_trade(df, sym, sym, int(m.iloc[0][c_id]), "MCX_COMM", "MCX", dhan.MCX)
 
     print(msg)
     send_alerts(msg)
