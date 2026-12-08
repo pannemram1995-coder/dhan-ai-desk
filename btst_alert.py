@@ -1,6 +1,7 @@
 import os
 import requests
 import pandas as pd
+from datetime import datetime, timezone, timedelta
 from dhanhq import dhanhq, DhanContext
 
 CLIENT_ID = os.environ.get("DHAN_CLIENT_ID")
@@ -16,31 +17,34 @@ def send_alerts(msg):
 
 def get_mcx_ids():
     try:
-        # అధికారిక DhanHQ Scrip Master URL
-        csv_url = "https://images.dhan.co/api-data/api-scrip-master.csv"
+        # కేవలం MCX సెగ్మెంట్ డేటా మాత్రమే తీసుకునే డైరెక్ట్ API లింక్
+        csv_url = "https://dhan.co"
         df = pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
         
-        mcx = df[df["SEM_EXM_EXCH_ID"].astype(str).str.strip() == "MCX"].copy()
-        mcx = mcx[mcx["SEM_INSTRUMENT_NAME"].astype(str).str.contains("FUT", na=False)]
-        
-        mcx["SEM_EXPIRY_DATE"] = pd.to_datetime(mcx["SEM_EXPIRY_DATE"], errors="coerce")
+        # కాలమ్ పేర్లు ఏ ఫార్మాట్‌లో ఉన్నా పనిచేసేలా ఫిల్టర్
+        inst_col = "INSTRUMENT" if "INSTRUMENT" in df.columns else "SEM_INSTRUMENT_NAME"
+        sym_col = "UNDERLYING_SYMBOL" if "UNDERLYING_SYMBOL" in df.columns else "SEM_TRADING_SYMBOL"
+        exp_col = "SM_EXPIRY_DATE" if "SM_EXPIRY_DATE" in df.columns else "SEM_EXPIRY_DATE"
+        id_col = "SECURITY_ID" if "SECURITY_ID" in df.columns else "SEM_SMST_SECURITY_ID"
+
+        mcx = df[df[inst_col].astype(str).str.contains("FUT", na=False)].copy()
+        mcx[exp_col] = pd.to_datetime(mcx[exp_col], errors="coerce")
         today = pd.Timestamp.now().normalize()
-        mcx = mcx[mcx["SEM_EXPIRY_DATE"] >= today].sort_values("SEM_EXPIRY_DATE")
+        mcx = mcx[mcx[exp_col] >= today].sort_values(exp_col)
 
         res = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
-            # ఖచ్చితమైన సింబల్ మ్యాచింగ్ (ఉదా: CRUDEOILM రాకుండా CRUDEOIL మాత్రమే)
-            m = mcx[mcx["SEM_TRADING_SYMBOL"].astype(str).str.startswith(sym + "-")]
-            if m.empty:
-                m = mcx[mcx["SEM_CUSTOM_SYMBOL"].astype(str).str.startswith(sym + " ")]
+            m = mcx[mcx[sym_col].astype(str).str.upper().str.startswith(sym)]
+            # CRUDEOIL వెతికినప్పుడు CRUDEOILM రాకుండా ఫిల్టర్
+            if sym == "CRUDEOIL":
+                m = m[~m[sym_col].astype(str).str.upper().str.startswith("CRUDEOILM")]
             if not m.empty:
-                res[sym] = int(m.iloc[0]["SEM_SMST_SECURITY_ID"])
+                res[sym] = int(m.iloc[0][id_col])
         return res
     except Exception as e:
-        print("MCX Error:", e)
-        return {}
+        return {"ERR": str(e)}
 
-def analyze(name, sec_id, segment="IDX_I", step=50):
+def analyze(name, sec_id, segment="IDX_I"):
     try:
         exp_res = dhan.expiry_list(under_security_id=sec_id, under_exchange_segment=segment)
         if exp_res.get("status") != "success" or not exp_res.get("data"):
@@ -100,17 +104,22 @@ def analyze(name, sec_id, segment="IDX_I", step=50):
         return f"🔹 {name}: {str(e)}\n\n"
 
 if __name__ == "__main__":
-    msg = "🚀 DHAN LIVE SIGNALS\n\n"
-    for n, sid, seg, stp in [("NIFTY 50", 13, "IDX_I", 50), ("BANKNIFTY", 25, "IDX_I", 100), ("SENSEX", 51, "IDX_I", 100)]:
-        msg += analyze(n, sid, seg, stp)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now_ist = datetime.now(ist)
+    msg = f"🚀 DHAN LIVE SIGNALS ({now_ist.strftime('%I:%M %p')})\n\n"
+
+    # ఉదయం 9:15 నుండి మధ్యాహ్నం 3:30 వరకు మాత్రమే NSE/BSE చెక్ చేస్తుంది
+    if (now_ist.hour == 9 and now_ist.minute >= 15) or (10 <= now_ist.hour <= 14) or (now_ist.hour == 15 and now_ist.minute <= 30):
+        for n, sid, seg in [("NIFTY 50", 13, "IDX_I"), ("BANKNIFTY", 25, "IDX_I"), ("SENSEX", 51, "IDX_I")]:
+            msg += analyze(n, sid, seg)
 
     msg += "🛢️ MCX COMMODITIES\n\n"
     mcx_ids = get_mcx_ids()
-    if not mcx_ids:
-        msg += "⚠️ MCX Contracts Not Found\n"
+    if not mcx_ids or "ERR" in mcx_ids:
+        msg += f"⚠️ MCX Error: {mcx_ids.get('ERR', 'Contracts Not Found')}\n"
     else:
         for cn, cid in mcx_ids.items():
-            msg += analyze(cn, cid, "MCX_COMM", 50)
+            msg += analyze(cn, cid, "MCX_COMM")
 
     print(msg)
     send_alerts(msg)
