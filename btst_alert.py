@@ -12,16 +12,14 @@ dhan_context = DhanContext(CLIENT_ID, ACCESS_TOKEN)
 dhan = dhanhq(dhan_context)
 
 def send_alerts(msg):
-    ntfy_url = f"https://ntfy.sh{NTFY_TOPIC}"
+    ntfy_url = "https://ntfy.sh" + "/" + NTFY_TOPIC
     requests.post(ntfy_url, data=msg.encode("utf-8"), headers={"Title": "Dhan Live Trade Signal"})
 
 def get_mcx_ids():
     try:
-        # కేవలం MCX సెగ్మెంట్ డేటా మాత్రమే తీసుకునే డైరెక్ట్ API లింక్
         csv_url = "https://dhan.co"
         df = pd.read_csv(csv_url, low_memory=False, on_bad_lines="skip")
         
-        # కాలమ్ పేర్లు ఏ ఫార్మాట్‌లో ఉన్నా పనిచేసేలా ఫిల్టర్
         inst_col = "INSTRUMENT" if "INSTRUMENT" in df.columns else "SEM_INSTRUMENT_NAME"
         sym_col = "UNDERLYING_SYMBOL" if "UNDERLYING_SYMBOL" in df.columns else "SEM_TRADING_SYMBOL"
         exp_col = "SM_EXPIRY_DATE" if "SM_EXPIRY_DATE" in df.columns else "SEM_EXPIRY_DATE"
@@ -35,7 +33,6 @@ def get_mcx_ids():
         res = {}
         for sym in ["CRUDEOIL", "NATURALGAS", "GOLDM", "SILVERM"]:
             m = mcx[mcx[sym_col].astype(str).str.upper().str.startswith(sym)]
-            # CRUDEOIL వెతికినప్పుడు CRUDEOILM రాకుండా ఫిల్టర్
             if sym == "CRUDEOIL":
                 m = m[~m[sym_col].astype(str).str.upper().str.startswith("CRUDEOILM")]
             if not m.empty:
@@ -108,7 +105,6 @@ if __name__ == "__main__":
     now_ist = datetime.now(ist)
     msg = f"🚀 DHAN LIVE SIGNALS ({now_ist.strftime('%I:%M %p')})\n\n"
 
-    # ఉదయం 9:15 నుండి మధ్యాహ్నం 3:30 వరకు మాత్రమే NSE/BSE చెక్ చేస్తుంది
     if (now_ist.hour == 9 and now_ist.minute >= 15) or (10 <= now_ist.hour <= 14) or (now_ist.hour == 15 and now_ist.minute <= 30):
         for n, sid, seg in [("NIFTY 50", 13, "IDX_I"), ("BANKNIFTY", 25, "IDX_I"), ("SENSEX", 51, "IDX_I")]:
             msg += analyze(n, sid, seg)
